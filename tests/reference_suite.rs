@@ -140,7 +140,7 @@ async fn the_tool_schemas_are_the_argument_types() {
 
     let roll = h.schema("roll_dice").await;
     roll.assert_is_a_parameters_object();
-    assert_eq!(roll.properties(), ["count", "sides"]);
+    assert_eq!(roll.properties(), ["count", "modifier", "sides"]);
     assert_eq!(
         roll.description_of("sides").as_deref(),
         Some("Sides per die. Omitted means \"whatever the user configured\"."),
@@ -175,7 +175,19 @@ async fn the_action_parses_dice_notation() {
 #[tokio::test]
 async fn a_modifier_is_added_to_the_total() {
     let h = dice().start().await.unwrap();
-    for (notation, shown, modifier) in [("3d6+2", "3d6+2", 2_i64), (" 3 D6 - 1 ", "3d6-1", -1)] {
+    for (notation, shown, modifier) in [
+        ("3d6", "3d6", 0_i64),
+        ("d20", "1d20", 0),
+        ("D20", "1d20", 0),
+        ("3D6", "3d6", 0),
+        ("3d6+2", "3d6+2", 2),
+        ("2d20+5", "2d20+5", 5),
+        ("d20-1", "1d20-1", -1),
+        ("3d6\u{2212}1", "3d6-1", -1),
+        (" 3 D6 - 1 ", "3d6-1", -1),
+        ("3 d 6 + 2", "3d6+2", 2),
+        ("3d6+0", "3d6", 0),
+    ] {
         let out = h
             .execute_action("roll_dice", json!({ "dice_notation": notation }))
             .await
@@ -205,12 +217,33 @@ async fn the_trigger_carries_the_total_of_the_roll() {
     }
 }
 
+/// The chat's way to say the same thing: the assistant passes the "+2" on its own.
+#[tokio::test]
+async fn the_tool_adds_a_modifier_too() {
+    let h = dice().start().await.unwrap();
+    for (modifier, shown) in [(2_i64, "Rolled 3d20+2: ["), (-1, "Rolled 3d20-1: ["), (0, "Rolled 3d20: [")] {
+        let out = h
+            .call_tool("roll_dice", json!({ "count": 3, "sides": 20, "modifier": modifier }))
+            .await
+            .unwrap();
+        assert!(out.starts_with(shown), "{out}");
+        let faces = &out[out.find('[').unwrap() + 1..out.find(']').unwrap()];
+        let faces: i64 = faces.split(", ").map(|v| v.parse::<i64>().unwrap()).sum();
+        assert!(out.ends_with(&format!(" = {}", faces + modifier)), "{out}");
+    }
+    let err = h
+        .call_tool("roll_dice", json!({ "count": 1, "modifier": i64::MIN }))
+        .await
+        .unwrap_err();
+    assert!(matches!(&err, ToolError::BadArguments(m) if m.contains("1000000")), "{err:?}");
+}
+
 #[tokio::test]
 async fn what_is_not_dice_notation_is_refused_with_an_example() {
     let h = dice().start().await.unwrap();
     for notation in [
         "abc", "", "20", "3d", "d", "3x6", "3d6+", "3d6+x", "3d6+2+1", "-1d6", "+3d6", "3d+6",
-        "1d6+99999999999",
+        "1d6+99999999999", "1 2d6", "3d6 7", "3d6 + 1 0", "3d6*2", "2d6+1d4", "3к6",
     ] {
         let err = h
             .execute_action("roll_dice", json!({ "dice_notation": notation }))

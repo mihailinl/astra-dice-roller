@@ -6,7 +6,7 @@ starts a command.
 ## What it does
 
 Ask Astra to *"roll 3d6"* and it rolls three six-sided dice and tells you the
-faces and the total. Ask it to flip five coins and it flips five coins.
+faces and the total; *"3d6+2"* adds the 2. Ask it to flip five coins and it flips five coins.
 
 Beyond conversation, it plugs into the command editor in two directions:
 

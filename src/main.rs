@@ -44,6 +44,9 @@ pub struct RollArgs {
     count: u32,
     /// Sides per die. Omitted means "whatever the user configured".
     sides: Option<u32>,
+    /// Added to the total once: 2 for "3d6+2", -1 for "3d6-1". Omitted means 0.
+    #[serde(default)]
+    modifier: i64,
 }
 
 /// `coin_flip` arguments.
@@ -66,6 +69,14 @@ pub struct DiceRoller {
 
 /// The most a `+K` or `-K` may add.
 const MAX_MODIFIER: u32 = 1_000_000;
+
+/// `+2` or `-1` as a roll shows it, and nothing when there is no modifier.
+fn signed(modifier: i64) -> String {
+    match modifier {
+        0 => String::new(),
+        m => format!("{m:+}"),
+    }
+}
 
 /// A roll as the command editor writes it: `3d6+2`.
 struct Notation {
@@ -100,17 +111,24 @@ impl DiceRoller {
         results
     }
 
-    /// `NdS`, `dS`, and either one with `+K` or `-K`. Anything else is refused:
-    /// a command that rolled some other dice than it was written for would look
+    /// `NdS`, `dS`, and either one with `+K` or `-K`; a capital D, spaces around
+    /// the parts and a typographic minus are fine. Anything else is refused: a
+    /// command that rolled some other dice than it was written for would look
     /// like it worked.
     fn parse_notation(&self, notation: &str) -> Result<Notation, ActionError> {
-        let text: String = notation.chars().filter(|c| !c.is_whitespace()).collect();
-        let text = text.to_lowercase();
         let refused = || {
             ActionError::BadArguments(format!(
                 "{notation:?} is not dice notation; write it like 3d6, d20 or 2d8+1"
             ))
         };
+        // Two numbers with only a space between them are not one number: "1 2d6"
+        // must not roll twelve dice.
+        let words: Vec<&str> = notation.split_whitespace().collect();
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        if words.windows(2).any(|w| digit(w[0].chars().last()) && digit(w[1].chars().next())) {
+            return Err(refused());
+        }
+        let text = words.concat().to_lowercase().replace(['\u{2212}', '\u{2013}'], "-");
         // Digits only: `str::parse` would also take a leading `+`. A number too
         // long for `u32` is still a number, and the clamp below answers it.
         let number = |digits: &str| {
@@ -176,18 +194,24 @@ impl DiceRoller {
 
 #[astra::plugin]
 impl DiceRoller {
-    /// Roll dice. Specify count and sides (e.g. 3d6).
+    /// Roll dice. Specify count, sides and modifier (e.g. 3d6+2 is 3, 6 and 2).
     #[tool]
     async fn roll_dice(&self, ctx: &PluginContext, a: RollArgs) -> Result<String, ToolError> {
         let sides = a.sides.unwrap_or_else(|| self.default_sides());
         if sides < 2 {
             return Err(ToolError::BadArguments("sides must be >= 2".into()));
         }
+        if a.modifier.unsigned_abs() > u64::from(MAX_MODIFIER) {
+            return Err(ToolError::BadArguments(format!(
+                "modifier must be between -{MAX_MODIFIER} and {MAX_MODIFIER}"
+            )));
+        }
         let (count, sides) = (a.count.clamp(1, 100), sides.min(1000));
         let results = self.roll(count, sides);
-        let sum: u32 = results.iter().sum();
-        self.fire_roll_values(ctx, &results, sides, i64::from(sum));
-        Ok(format!("Rolled {count}d{sides}: {results:?} = {sum}"))
+        let sum = i64::from(results.iter().sum::<u32>()) + a.modifier;
+        self.fire_roll_values(ctx, &results, sides, sum);
+        let added = signed(a.modifier);
+        Ok(format!("Rolled {count}d{sides}{added}: {results:?}{added} = {sum}"))
     }
 
     /// Flip one or more coins.
@@ -258,11 +282,7 @@ impl DiceRoller {
         let results = self.roll(count, sides);
         let sum = i64::from(results.iter().sum::<u32>()) + modifier;
         self.fire_roll_values(ctx, &results, sides, sum);
-        // `+2` or `-1` after the faces, and nothing when there is no modifier.
-        let added = match modifier {
-            0 => String::new(),
-            m => format!("{m:+}"),
-        };
+        let added = signed(modifier);
         Ok(format!("{count}d{sides}{added}: {results:?}{added} = {sum}"))
     }
 
