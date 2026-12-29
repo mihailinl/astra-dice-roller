@@ -30,7 +30,7 @@ jobs:
     # in mihailinl/AstraPlugins would otherwise own the build step of every plugin
     # that trusts it — and that build step runs in YOUR repository with the
     # token above. `astra-plugin init-ci` keeps this line current.
-    uses: mihailinl/AstraPlugins/.github/workflows/plugin-release.yml@5929ae2222d5e69d183fed63d44725fdc5b8bf0d  # plugin-release/v1
+    uses: mihailinl/AstraPlugins/.github/workflows/plugin-release.yml@5929ae2222d5e69d183fed63d44725fdc5b8bf0d  # AstraPlugins master, 24 Dec 2026
     with:
       plugin-dir: .
       # The tag that releases THIS plugin, and nothing else in this repository.
